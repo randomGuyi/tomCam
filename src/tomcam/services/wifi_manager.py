@@ -13,23 +13,50 @@ class WifiNetwork:
     connected: bool = False
 
 
+class WifiPermissionError(RuntimeError):
+    """Raised when NetworkManager denies the current user an operation."""
+
+
 class WifiManager:
     def __init__(self, interface="wlan0"):
         self.interface = interface
 
     def _run(self, command, timeout=30):
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "NetworkManager's nmcli command was not found. "
+                "Install or enable NetworkManager on the Raspberry Pi."
+            ) from exc
 
         if result.returncode != 0:
-            raise RuntimeError(
-                result.stderr.strip() or "NetworkManager command failed"
+            message = (
+                result.stderr.strip()
+                or result.stdout.strip()
+                or "NetworkManager command failed"
             )
+            if any(
+                phrase in message.lower()
+                for phrase in (
+                    "not authorized",
+                    "not permitted",
+                    "permission denied",
+                    "insufficient privileges",
+                )
+            ):
+                raise WifiPermissionError(
+                    "Wi-Fi permission denied. Add the tomCam user to the "
+                    "tomcam-network group and install the PolicyKit rule "
+                    "described in the README."
+                )
+            raise RuntimeError(message)
 
         return result.stdout.strip()
 

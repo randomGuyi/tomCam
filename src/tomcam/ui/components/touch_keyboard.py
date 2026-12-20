@@ -7,6 +7,7 @@ class TouchKeyboard:
         self.value = ""
         self.shift = False
         self.numeric = False
+        self.symbols = False
         self.visible = False
 
         self.x = 24
@@ -19,6 +20,7 @@ class TouchKeyboard:
         self.value = ""
         self.shift = False
         self.numeric = False
+        self.symbols = False
         self.visible = True
 
     def close(self):
@@ -35,8 +37,16 @@ class TouchKeyboard:
             return [
                 list("1234567890"),
                 list("@#$%&*-+()"),
-                ["_", ".", ",", "?", "!", "'", "⌫"],
-                ["ABC", "SPACE", "CLEAR"],
+                list(".,?!'\"/:;"),
+                ["ABC", "MORE", "SPACE", "CLEAR", "⌫"],
+            ]
+
+        if self.symbols:
+            return [
+                list(r"[]{}<>\|"),
+                list("=^`~_%+"),
+                list("$#@!&*()-"),
+                ["123", "SPACE", "CLEAR", "⌫"],
             ]
 
         rows = [
@@ -98,7 +108,7 @@ class TouchKeyboard:
 
         for key, x, y, width, height in self._key_rectangles():
             special = key in {
-                "⌫", "SPACE", "CLEAR", "123", "ABC", "SHIFT"
+                "⌫", "SPACE", "CLEAR", "123", "ABC", "SHIFT", "MORE"
             }
 
             color = (
@@ -151,9 +161,15 @@ class TouchKeyboard:
 
         elif key == "123":
             self.numeric = True
+            self.symbols = False
+
+        elif key == "MORE":
+            self.numeric = False
+            self.symbols = True
 
         elif key == "ABC":
             self.numeric = False
+            self.symbols = False
 
         elif key == "SHIFT":
             self.shift = not self.shift

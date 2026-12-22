@@ -72,7 +72,7 @@ class Application:
         path = next((p for p in theme.FONT_PATHS if os.path.exists(p)), None)
         if not path:
             raise RuntimeError("No font found; install fonts-dejavu-core")
-        for size in (18, 22, 26, 40):
+        for size in (16, 18, 22, 26, 40):
             font = ttf.TTF_OpenFont(path.encode(), size)
             if not font:
                 raise RuntimeError(self.sdl_error())

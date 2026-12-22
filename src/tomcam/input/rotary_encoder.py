@@ -11,8 +11,8 @@ class RotaryInput:
         self.encoder.when_rotated_clockwise = lambda: self.input_manager.post(
             self.input_manager.ROTATE_NEXT
         )
-        self.encoder.when_rotated_anticlockwise = lambda: self.input_manager.post(
-            self.input_manager.ROTATE_PREVIOUS
+        self.encoder.when_rotated_counter_clockwise = (
+            lambda: self.input_manager.post(self.input_manager.ROTATE_PREVIOUS)
         )
         self.button.when_pressed = lambda: self.input_manager.post(
             self.input_manager.CONFIRM

@@ -117,6 +117,63 @@ _The final software architecture and technology stack are still evolving._
 
 ---
 
+## Hands-Free Voice Control
+
+The camera waits for the wake phrase **“Tom Cam”** using an offline Vosk
+keyword model. After the wake phrase, it records the next spoken command and
+sends that command to Google's online speech-recognition service. Ambient
+audio is processed locally for the wake phrase and is not sent for
+transcription. Internet access is required for command recognition and AI
+image generation. Responses and prompts appear on the display; the camera
+does not speak them aloud.
+
+Install the Vosk package with the Python requirements, and download its small
+English model once while online:
+
+```bash
+sudo apt install -y alsa-utils unzip
+source .venv/bin/activate
+pip install -r src/requirements.txt
+mkdir -p data/models
+cd data/models
+wget https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+unzip vosk-model-small-en-us-0.15.zip
+rm vosk-model-small-en-us-0.15.zip
+cd ../..
+```
+
+The model is stored locally under `data/models/` and is not committed to Git.
+The account running tomCam needs microphone access (usually the `audio` group)
+and an ALSA recording device. Add the tomCam account to the audio group if
+needed, then log out and back in:
+
+```bash
+sudo usermod -aG audio "$(id -un)"
+```
+
+The default microphone is `plughw:1,0`; set `TOMCAM_AUDIO_DEVICE` if it uses
+another ALSA device.
+
+For each command, say **“Tom Cam”**, wait for the display to say it is
+listening, then say one command:
+
+| Screen | Example commands |
+| --- | --- |
+| Home | “Open camera”, “create an image”, “open library”, “open settings” |
+| Camera | “Take a picture”, “go home” |
+| Voice to Image | “Create an image of a red bicycle”, “print image”, “new image” |
+| Settings | “Open Wi-Fi”, “go home” |
+| Wi-Fi | “Scan for networks”, “connect to [network name]”, “turn Wi-Fi off” |
+
+When connecting to a protected network, say **“password is”** followed by the
+password after the display asks for it. Password audio is sent to the online
+speech-recognition service; the recognized password is not displayed. Say
+**“cancel”** to abandon the connection. Wake phrases and commands are in
+English. Touch controls remain available; the voice assistant pauses its
+microphone capture while the voice-to-image page makes a manual recording.
+
+---
+
 ## Raspberry Pi Wi-Fi Permissions
 
 The in-app Wi-Fi settings use NetworkManager (`nmcli`) and the `wlan0`

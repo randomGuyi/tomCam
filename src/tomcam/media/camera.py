@@ -75,6 +75,16 @@ class Camera:
 
             return self._latest_frame.copy()
 
+    def capture_image(self, destination):
+        frame = self.get_frame()
+        if frame is None:
+            raise RuntimeError("No camera frame is available to capture")
+
+        path = Path(destination)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not cv2.imwrite(str(path), frame):
+            raise RuntimeError(f"Could not save captured image to {path}")
+        return path
 
     def stop(self) -> None:
         self._running = False

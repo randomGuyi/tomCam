@@ -2,6 +2,7 @@ import ctypes
 from datetime import datetime
 from pathlib import Path
 import queue
+import re
 import textwrap
 import threading
 
@@ -27,7 +28,7 @@ class VoiceToImagePage(BasePage):
         self.images_directory = project_root / "data" / "images"
         self.microphone = Microphone()
         self.transcriber = SpeechToText()
-        self.status = "Press Start Recording and describe an image"
+        self.status = 'Say "create an image of ..." or use the controls'
         self.transcript = ""
         self.image_path = None
         self.image_texture = None
@@ -65,7 +66,51 @@ class VoiceToImagePage(BasePage):
                 self.microphone.stop_recording()
             except (OSError, RuntimeError) as exc:
                 self.app.status_message = f"Could not stop recording: {exc}"
+        if getattr(self.app, "voice_assistant", None):
+            self.app.voice_assistant.resume()
         self.destroy_image_texture()
+
+    def handle_voice_command(self, command):
+        spoken = command.strip()
+        normalized = spoken.casefold()
+        if normalized in ("home", "go home", "back", "go back", "cancel"):
+            self.app.navigation.show_home()
+            return
+        if normalized in ("print", "print image"):
+            self.print_image()
+            return
+        if normalized in ("again", "generate again", "retry"):
+            self.generate_image()
+            return
+        if normalized in ("new image", "start over"):
+            self.transcript = ""
+            self.image_path = None
+            self.destroy_image_texture()
+            self.status = "Say: create an image of ... "
+            return
+
+        match = re.match(
+            r"^(?:please )?(?:create|generate|draw|make)"
+            r"(?: me)? (?:an? )?(?:image|picture)(?: of)?\s+(.+)$",
+            spoken,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            self.transcript = match.group(1).strip()
+            self.image_path = None
+            self.destroy_image_texture()
+            self._controls[2].key = "generate"
+            self._controls[2].label = "Generate Image"
+            self.generate_image()
+            return
+
+        if normalized in ("create image", "create an image", "generate image"):
+            self.status = 'Say "create an image of" followed by your description.'
+            return
+        self.status = (
+            'Say "create an image of ...", "print image", "new image", '
+            'or "go home".'
+        )
 
     def toggle_recording(self):
         if self._operation:
@@ -74,9 +119,13 @@ class VoiceToImagePage(BasePage):
             try:
                 audio_path = self.microphone.stop_recording()
             except (OSError, RuntimeError) as exc:
+                if getattr(self.app, "voice_assistant", None):
+                    self.app.voice_assistant.resume()
                 self._controls[1].label = "Start Recording"
                 self.status = f"Could not stop recording: {exc}"
                 return
+            if getattr(self.app, "voice_assistant", None):
+                self.app.voice_assistant.resume()
             self._start_worker(
                 "transcription",
                 lambda: self.transcriber.transcribe(audio_path),
@@ -90,12 +139,16 @@ class VoiceToImagePage(BasePage):
         self.destroy_image_texture()
         self._controls[2].key = "generate"
         self._controls[2].label = "Generate Image"
+        if getattr(self.app, "voice_assistant", None):
+            self.app.voice_assistant.pause()
         try:
             self.audio_path = self.audio_directory / (
                 f"voice_{datetime.now():%Y%m%d_%H%M%S_%f}.wav"
             )
             self.microphone.start_recording(str(self.audio_path))
         except (OSError, RuntimeError) as exc:
+            if getattr(self.app, "voice_assistant", None):
+                self.app.voice_assistant.resume()
             self.status = f"Could not start recording: {exc}"
             return
 

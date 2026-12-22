@@ -17,6 +17,7 @@ class WifiPage(BasePage):
         self.selected_network = None
         self.wifi_enabled = None
         self.status = "Scan for nearby networks to get started"
+        self.awaiting_password = False
         self._controls = []
 
         try:
@@ -105,6 +106,94 @@ class WifiPage(BasePage):
         else:
             self.app.navigation.show_settings()
 
+    def handle_voice_command(self, command):
+        spoken = command.strip()
+        normalized = spoken.casefold()
+
+        if self.awaiting_password:
+            if normalized in ("cancel", "never mind", "go back"):
+                self.awaiting_password = False
+                self.selected_network = None
+                self.status = "Wi-Fi connection cancelled"
+                return
+            password = spoken
+            for prefix in ("the password is ", "password is ", "password "):
+                if normalized.startswith(prefix):
+                    password = spoken[len(prefix):].strip()
+                    break
+            if not password:
+                self.status = "Password was empty. Say the password or cancel."
+                return
+            self.connect(password=password)
+            return
+
+        if "scan" in normalized or "find networks" in normalized:
+            self.scan()
+        elif "turn wi-fi off" in normalized or "turn wifi off" in normalized:
+            if self.wifi_enabled:
+                self.toggle_wifi()
+            else:
+                self.status = "Wi-Fi is already off"
+        elif "turn wi-fi on" in normalized or "turn wifi on" in normalized:
+            if not self.wifi_enabled:
+                self.toggle_wifi()
+            else:
+                self.status = "Wi-Fi is already on"
+        elif normalized in ("home", "go home", "back", "cancel"):
+            self.app.navigation.show_home()
+        elif normalized.startswith("connect to "):
+            self.connect_to_network(spoken[len("connect to "):].strip())
+        elif normalized == "connect" and self.selected_network is not None:
+            self.connect_to_network(self.selected_network.ssid)
+        elif "status" in normalized:
+            self.status = (
+                f"Wi-Fi is {'on' if self.wifi_enabled else 'off'}; "
+                f"{len(self.networks)} network(s) scanned"
+            )
+        else:
+            self.status = (
+                'Say "scan for networks", "connect to [network name]", '
+                'or "go home".'
+            )
+
+    def connect_to_network(self, ssid):
+        network = next(
+            (
+                item for item in self.networks
+                if item.ssid.casefold() == ssid.casefold()
+            ),
+            None,
+        )
+        if network is None:
+            self.status = f'Network "{ssid}" not found. Say "scan for networks".'
+            return
+
+        self.selected_network = network
+        self.keyboard.close()
+        protected = bool(
+            network.security
+            and network.security.strip() not in ("--", "")
+        )
+        if not protected:
+            self.connect(password="")
+            return
+
+        try:
+            saved = self.wifi.get_saved_connections()
+        except Exception as exc:
+            self.status = f"Could not check saved Wi-Fi profiles: {exc}"
+            return
+
+        if network.ssid in saved:
+            self.connect(password="")
+        else:
+            self.awaiting_password = True
+            self.status = (
+                f"Say the password for {network.ssid}. "
+                "It will not be displayed. Say cancel to stop."
+            )
+        self._update_controls()
+
     def handle_touch(self, event):
         if (
             self.keyboard.visible
@@ -167,12 +256,13 @@ class WifiPage(BasePage):
                 self.status = f"Selected {network.ssid}"
         self._update_controls()
 
-    def connect(self):
+    def connect(self, password=None):
         if self.selected_network is None:
             self.status = "Select a network first"
             return
 
-        password = self.keyboard.get_value()
+        if password is None:
+            password = self.keyboard.get_value()
         try:
             self.wifi.connect(
                 self.selected_network.ssid,
@@ -180,6 +270,7 @@ class WifiPage(BasePage):
                 security=self.selected_network.security,
             )
             self.keyboard.close()
+            self.awaiting_password = False
             self.wifi_enabled = True
             self.status = f"Connected to {self.selected_network.ssid}"
         except Exception as exc:

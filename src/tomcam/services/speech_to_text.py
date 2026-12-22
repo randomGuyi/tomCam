@@ -22,6 +22,9 @@ class SpeechToText:
                 f"Could not read recording: {exc}"
             ) from exc
 
+        return self.transcribe_audio(audio)
+
+    def transcribe_audio(self, audio: sr.AudioData) -> str:
         try:
             text = self.recognizer.recognize_google(
                 audio,

@@ -37,6 +37,22 @@ class LibraryPage(BasePage):
     def go_back(self):
         self.app.navigation.show_home()
 
+    def handle_voice_command(self, command):
+        spoken = command.casefold().strip()
+        if "home" in spoken or "back" in spoken:
+            self.app.navigation.show_home()
+        elif "refresh" in spoken or "update" in spoken:
+            self.on_show()
+        elif "latest" in spoken or "newest" in spoken:
+            latest = self.library.get_latest()
+            self.status = (
+                f"Latest image: {latest.name}"
+                if latest
+                else "No saved images yet"
+            )
+        else:
+            self.status = 'Say "show latest image", "refresh", or "go home".'
+
     def draw(self, app):
         draw_header(app, "Library")
         app.render_text(self.status, 44, 112, theme.MUTED, 18)

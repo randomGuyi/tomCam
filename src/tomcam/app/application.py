@@ -7,6 +7,7 @@ from tomcam.config import theme
 from tomcam.input.input_manager import InputManager
 from tomcam.input.rotary_encoder import RotaryInput
 from tomcam.app.navigation import Navigation
+from tomcam.services.voice_assistant import VoiceAssistant
 
 
 class Application:
@@ -60,7 +61,17 @@ class Application:
                 print(f"Rotary encoder unavailable: {exc}", file=sys.stderr)
 
         self.status_message = ""
+        self.voice_status = "Starting voice control..."
         self.navigation = Navigation(self)
+        self.voice_assistant = VoiceAssistant(
+            on_command=lambda command: self.input_manager.post(
+                (InputManager.VOICE_COMMAND, command)
+            ),
+            on_status=lambda status: self.input_manager.post(
+                (InputManager.VOICE_STATUS, status)
+            ),
+        )
+        self.voice_assistant.start()
         self.running = True
 
     @staticmethod
@@ -96,7 +107,22 @@ class Application:
         try:
             while self.running:
                 for action in self.input_manager.drain():
-                    self.navigation.current_page.handle_action(action)
+                    if isinstance(action, tuple):
+                        action_type, value = action
+                        if action_type == InputManager.VOICE_STATUS:
+                            self.voice_status = value
+                        elif action_type == InputManager.VOICE_COMMAND:
+                            self.voice_status = "Command received"
+                            try:
+                                self.navigation.current_page.handle_voice_command(
+                                    value
+                                )
+                            except Exception as exc:
+                                self.voice_status = (
+                                    f"Command failed: {exc}"[:100]
+                                )
+                    else:
+                        self.navigation.current_page.handle_action(action)
 
                 while sdl2.SDL_PollEvent(event):
                     if event.type == sdl2.SDL_QUIT:
@@ -120,12 +146,21 @@ class Application:
                 sdl2.SDL_SetRenderDrawColor(self.renderer, *theme.BACKGROUND)
                 sdl2.SDL_RenderClear(self.renderer)
                 self.navigation.current_page.draw(self)
+                self.render_text(
+                    self.voice_status[:28],
+                    570,
+                    22,
+                    theme.MUTED,
+                    16,
+                )
                 sdl2.SDL_RenderPresent(self.renderer)
                 sdl2.SDL_Delay(1000 // theme.FPS)
         finally:
             self.close()
 
     def close(self):
+        if getattr(self, "voice_assistant", None):
+            self.voice_assistant.stop()
         if getattr(self, "navigation", None) and self.navigation.current_page:
             self.navigation.current_page.on_hide()
         if self.rotary:

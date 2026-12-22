@@ -6,6 +6,8 @@ class InputManager:
     ROTATE_PREVIOUS = "rotate_previous"
     CONFIRM = "confirm"
     BACK = "back"
+    VOICE_STATUS = "voice_status"
+    VOICE_COMMAND = "voice_command"
 
     def __init__(self):
         self._events = SimpleQueue()

@@ -6,6 +6,8 @@ from tomcam.ui.drawing import rounded_rect
 from tomcam.media.camera import Camera
 
 import ctypes
+from datetime import datetime
+from pathlib import Path
 import cv2
 import sdl2
 
@@ -51,23 +53,48 @@ class TakePicturePage(BasePage):
         return self._controls
 
     def on_shoot_picture(self):
-        return self.camera.capture_image("data/images/capture.jpg")
+        project_root = Path(__file__).resolve().parents[4]
+        filename = f"capture_{datetime.now():%Y%m%d_%H%M%S_%f}.jpg"
+        destination = project_root / "data" / "images" / filename
+        return self.camera.capture_image(destination)
 
     def activate(self, key):
         if key == "back":
             self.app.navigation.show_home()
         elif key == "shoot":
-            self.status = "Capture requested — camera integration comes next."
+            try:
+                path = self.on_shoot_picture()
+                self.status = f"Picture saved: {path.name}"
+            except (OSError, RuntimeError) as exc:
+                self.status = f"Could not capture picture: {exc}"
 
     def go_back(self):
-        self.camera.stop()
+        self.app.navigation.show_home()
 
+    def on_hide(self):
+        self.camera.stop()
         if self.camera_texture is not None:
             sdl2.SDL_DestroyTexture(self.camera_texture)
             self.camera_texture = None
             self.camera_texture_size = None
 
-        self.app.navigation.show_home()
+    def handle_voice_command(self, command):
+        spoken = command.casefold().strip()
+        if any(
+            phrase in spoken
+            for phrase in (
+                "take a picture",
+                "take picture",
+                "take a photo",
+                "take photo",
+                "capture",
+            )
+        ):
+            self.activate("shoot")
+        elif "home" in spoken or "back" in spoken:
+            self.app.navigation.show_home()
+        else:
+            self.status = 'Say "take a picture" or "go home".'
 
     def draw_camera_preview(self, app):
         frame = self.camera.get_frame()
@@ -155,6 +182,13 @@ class TakePicturePage(BasePage):
    
         # Live webcam preview
         self.draw_camera_preview(app)
+        app.render_text(
+            self.status[:70],
+            60,
+            120,
+            theme.TEXT,
+            18,
+        )
     
         for index, button in enumerate(self.controls):
             button.draw(

@@ -34,6 +34,9 @@ class BasePage:
     def activate(self, key):
         pass
 
+    def handle_voice_command(self, command):
+        self.app.voice_status = f'Not understood: "{command[:35]}"'
+
     def go_back(self):
         pass
 

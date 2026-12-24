@@ -35,6 +35,11 @@ class WifiManager:
                 "NetworkManager's nmcli command was not found. "
                 "Install or enable NetworkManager on the Raspberry Pi."
             ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(
+                f"NetworkManager did not finish the command within "
+                f"{timeout} seconds. Check the Wi-Fi signal and NetworkManager."
+            ) from exc
 
         if result.returncode != 0:
             message = (
@@ -193,15 +198,8 @@ class WifiManager:
 
         saved = self.get_saved_connections()
 
-        # A saved connection does not need a password again.
         if ssid in saved:
-            self._run([
-                "nmcli",
-                "connection",
-                "up",
-                "id",
-                saved[ssid],
-            ], timeout=60)
+            self._activate(saved[ssid], password)
             return
 
         protected = bool(security and security.strip() not in ("--", ""))
@@ -236,47 +234,7 @@ class WifiManager:
         self._run(command)
 
         try:
-            if not protected:
-                self._run([
-                    "nmcli",
-                    "connection",
-                    "up",
-                    "id",
-                    connection_name,
-                ], timeout=60)
-                return
-
-            # Supply the password through a temporary,
-            # permission-restricted file instead of putting
-            # it directly into the process command arguments.
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                prefix="tomcam-wifi-",
-                delete=False,
-            ) as secret_file:
-                secret_path = Path(secret_file.name)
-                os.chmod(secret_path, 0o600)
-
-                secret_file.write(
-                    "802-11-wireless-security.psk:"
-                    + password
-                    + "\n"
-                )
-
-            try:
-                self._run([
-                    "nmcli",
-                    "connection",
-                    "up",
-                    "id",
-                    connection_name,
-                    "passwd-file",
-                    str(secret_path),
-                ], timeout=60)
-            finally:
-                secret_path.unlink(missing_ok=True)
-
+            self._activate(connection_name, password if protected else None)
         except Exception:
             # Remove an unsuccessful new profile.
             try:
@@ -290,6 +248,39 @@ class WifiManager:
             except RuntimeError:
                 pass
             raise
+
+    def _activate(self, connection_name, password=None):
+        command = [
+            "nmcli",
+            "connection",
+            "up",
+            "id",
+            connection_name,
+        ]
+        if not password:
+            self._run(command, timeout=60)
+            return
+
+        # Keep the Wi-Fi password out of the process command arguments.
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix="tomcam-wifi-",
+            delete=False,
+        ) as secret_file:
+            secret_path = Path(secret_file.name)
+            os.chmod(secret_path, 0o600)
+            secret_file.write(
+                "802-11-wireless-security.psk:" + password + "\n"
+            )
+
+        try:
+            self._run(
+                command + ["passwd-file", str(secret_path)],
+                timeout=60,
+            )
+        finally:
+            secret_path.unlink(missing_ok=True)
 
     def get_status(self):
         output = self._run([

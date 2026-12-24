@@ -1,3 +1,7 @@
+import queue
+import textwrap
+import threading
+
 from tomcam.config import theme
 from tomcam.services.wifi_manager import WifiManager
 from tomcam.ui.components.button import Button
@@ -18,6 +22,9 @@ class WifiPage(BasePage):
         self.wifi_enabled = None
         self.status = "Scan for nearby networks to get started"
         self.awaiting_password = False
+        self._operation = None
+        self._results = queue.Queue()
+        self._worker = None
         self._controls = []
 
         try:
@@ -42,7 +49,7 @@ class WifiPage(BasePage):
                     Button(
                         f"network:{index}",
                         label,
-                        (42, 155 + index * 45, 716, 39),
+                        (42, 171 + index * 45, 716, 39),
                     )
                 )
 
@@ -207,32 +214,27 @@ class WifiPage(BasePage):
         super().handle_touch(event)
 
     def scan(self):
+        if self._operation:
+            return
         self.status = "Scanning for Wi-Fi networks..."
         self._update_controls()
-        try:
-            self.networks = self.wifi.scan()
-            self.status = (
-                f"Found {len(self.networks)} network(s)"
-                if self.networks
-                else "No networks found"
-            )
-        except Exception as exc:
-            self.status = f"Wi-Fi scan failed: {exc}"
-        self._update_controls()
+        self._start_worker("scan", self.wifi.scan)
 
     def toggle_wifi(self):
+        if self._operation:
+            return
         try:
             enabled = self.wifi.is_wifi_enabled()
-            self.wifi.set_wifi_enabled(not enabled)
-            self.wifi_enabled = not enabled
-            self.status = (
-                "Wi-Fi enabled" if self.wifi_enabled else "Wi-Fi disabled"
-            )
-            if not self.wifi_enabled:
-                self.networks = []
         except Exception as exc:
             self.status = f"Could not change Wi-Fi state: {exc}"
-        self._update_controls()
+            return
+        self.status = "Changing Wi-Fi state..."
+
+        def change_wifi_state():
+            self.wifi.set_wifi_enabled(not enabled)
+            return not enabled
+
+        self._start_worker("toggle", change_wifi_state)
 
     def _select_network(self, network):
         self.selected_network = network
@@ -257,27 +259,95 @@ class WifiPage(BasePage):
         self._update_controls()
 
     def connect(self, password=None):
+        if self._operation:
+            return
         if self.selected_network is None:
             self.status = "Select a network first"
             return
 
         if password is None:
             password = self.keyboard.get_value()
-        try:
-            self.wifi.connect(
-                self.selected_network.ssid,
+        network = self.selected_network
+        supplied_password = bool(password)
+        self.status = f"Connecting to {network.ssid}..."
+        self._start_worker(
+            "connect",
+            lambda: self.wifi.connect(
+                network.ssid,
                 password=password,
-                security=self.selected_network.security,
-            )
-            self.keyboard.close()
-            self.awaiting_password = False
-            self.wifi_enabled = True
-            self.status = f"Connected to {self.selected_network.ssid}"
-        except Exception as exc:
-            self.status = f"Could not connect: {exc}"
-        self._update_controls()
+                security=network.security,
+            ),
+            context=(network, supplied_password),
+        )
+
+    def _start_worker(self, operation, function, context=None):
+        self._operation = operation
+
+        def run():
+            try:
+                result = function()
+            except Exception as exc:
+                self._results.put((operation, context, None, exc))
+            else:
+                self._results.put((operation, context, result, None))
+
+        self._worker = threading.Thread(target=run, daemon=True)
+        self._worker.start()
+
+    def _update_operation(self):
+        while True:
+            try:
+                operation, context, result, error = self._results.get_nowait()
+            except queue.Empty:
+                break
+
+            self._operation = None
+            self._worker = None
+            if operation == "scan":
+                if error:
+                    self.status = f"Wi-Fi scan failed: {error}"
+                else:
+                    self.networks = result
+                    self.status = (
+                        f"Found {len(result)} network(s)"
+                        if result
+                        else "No networks found"
+                    )
+            elif operation == "toggle":
+                if error:
+                    self.status = f"Could not change Wi-Fi state: {error}"
+                else:
+                    self.wifi_enabled = result
+                    self.status = (
+                        "Wi-Fi enabled" if result else "Wi-Fi disabled"
+                    )
+                    if not result:
+                        self.networks = []
+            elif operation == "connect":
+                network, supplied_password = context
+                if error:
+                    self.status = f"Could not connect to {network.ssid}: {error}"
+                    if (
+                        network.security
+                        and network.security.strip() not in ("--", "")
+                        and not supplied_password
+                    ):
+                        self.keyboard.open()
+                        self.awaiting_password = True
+                        self.status = (
+                            f"Could not connect to {network.ssid}. "
+                            "Enter or say the Wi-Fi password, then retry."
+                        )
+                else:
+                    self.keyboard.close()
+                    self.awaiting_password = False
+                    self.wifi_enabled = True
+                    self.status = f"Connected to {network.ssid}"
+
+            self._update_controls()
 
     def draw(self, app):
+        self._update_operation()
         draw_header(app, "Wi-Fi & Networks")
         wifi_status = (
             "Unavailable"
@@ -291,7 +361,13 @@ class WifiPage(BasePage):
             theme.MUTED,
             18,
         )
-        app.render_text(self.status[:86], 44, 129, theme.MUTED, 18)
+        status_lines = textwrap.wrap(
+            self.status,
+            width=78,
+            max_lines=1 if self.keyboard.visible else 2,
+        )
+        for index, line in enumerate(status_lines):
+            app.render_text(line, 44, 129 + index * 20, theme.MUTED, 18)
 
         if self.keyboard.visible:
             selected = self.selected_network.ssid if self.selected_network else ""

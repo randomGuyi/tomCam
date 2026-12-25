@@ -61,6 +61,18 @@ class ImageGenerator:
                 "Image generation timed out."
             ) from exc
 
+        except requests.HTTPError as exc:
+            status = (
+                exc.response.status_code
+                if exc.response is not None
+                else "unknown"
+            )
+            reason = exc.response.reason if exc.response is not None else ""
+            detail = f" ({reason})" if reason else ""
+            raise ImageGeneratorError(
+                f"Image backend returned HTTP {status}{detail}."
+            ) from exc
+
         except requests.RequestException as exc:
             raise ImageGeneratorError(
                 f"Could not contact image backend: {exc}"

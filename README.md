@@ -176,8 +176,11 @@ microphone capture while the voice-to-image page makes a manual recording.
 
 ## Raspberry Pi Wi-Fi Permissions
 
-The in-app Wi-Fi settings use NetworkManager (`nmcli`) and the `wlan0`
-interface. Check that NetworkManager is active with `nmcli device status`.
+The in-app Wi-Fi settings use NetworkManager (`nmcli`) and default to the
+`wlan0` interface. Check that NetworkManager is active with
+`nmcli device status`. If using a USB Wi-Fi adapter with a different interface
+name, set `TOMCAM_WIFI_INTERFACE` to the device name shown by that command
+before starting tomCam (for example, `export TOMCAM_WIFI_INTERFACE=wlan1`).
 If scanning reports a permission error, do not run the whole application as
 root. Instead, grant Wi-Fi scanning/control and NetworkManager profile
 management to a dedicated group. The rule permits managing NetworkManager

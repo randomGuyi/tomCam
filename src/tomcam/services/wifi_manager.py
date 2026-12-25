@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import os
+import time
 
 
 @dataclass
@@ -18,8 +19,10 @@ class WifiPermissionError(RuntimeError):
 
 
 class WifiManager:
-    def __init__(self, interface="wlan0"):
-        self.interface = interface
+    SAVED_PROFILE_LOOKUP_TIMEOUT = 8
+
+    def __init__(self, interface=None):
+        self.interface = interface or os.getenv("TOMCAM_WIFI_INTERFACE", "wlan0")
 
     def _run(self, command, timeout=30):
         try:
@@ -37,8 +40,8 @@ class WifiManager:
             ) from exc
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError(
-                f"NetworkManager did not finish the command within "
-                f"{timeout} seconds. Check the Wi-Fi signal and NetworkManager."
+                f"Wi-Fi operation timed out after {timeout} seconds. "
+                "Check the signal, adapter, and NetworkManager."
             ) from exc
 
         if result.returncode != 0:
@@ -156,6 +159,8 @@ class WifiManager:
         )
 
     def get_saved_connections(self):
+        deadline = time.monotonic() + self.SAVED_PROFILE_LOOKUP_TIMEOUT
+        remaining = deadline - time.monotonic()
         output = self._run([
             "nmcli",
             "--terse",
@@ -163,7 +168,7 @@ class WifiManager:
             "--fields", "NAME,TYPE",
             "connection",
             "show",
-        ])
+        ], timeout=min(3, remaining))
 
         saved = {}
 
@@ -174,29 +179,36 @@ class WifiManager:
                 continue
 
             connection_name = fields[0]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "Checking saved Wi-Fi profiles exceeded "
+                    f"{self.SAVED_PROFILE_LOOKUP_TIMEOUT} seconds."
+                )
 
-            try:
-                ssid = self._run([
-                    "nmcli",
-                    "--get-values",
-                    "802-11-wireless.ssid",
-                    "connection",
-                    "show",
-                    connection_name,
-                ])
-            except RuntimeError:
-                continue
+            ssid = self._run([
+                "nmcli",
+                "--get-values",
+                "802-11-wireless.ssid",
+                "connection",
+                "show",
+                connection_name,
+            ], timeout=min(2, remaining))
 
             if ssid:
                 saved[ssid] = connection_name
 
         return saved
 
-    def connect(self, ssid, password=None, security=""):
+    def connect(self, ssid, password=None, security="", saved_connections=None):
         if not ssid:
             raise ValueError("SSID cannot be empty")
 
-        saved = self.get_saved_connections()
+        saved = (
+            self.get_saved_connections()
+            if saved_connections is None
+            else saved_connections
+        )
 
         if ssid in saved:
             self._activate(saved[ssid], password)

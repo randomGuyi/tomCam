@@ -22,16 +22,14 @@ class WifiPage(BasePage):
         self.wifi_enabled = None
         self.status = "Scan for nearby networks to get started"
         self.awaiting_password = False
+        self._saved_connections = None
         self._operation = None
         self._results = queue.Queue()
         self._worker = None
         self._controls = []
 
-        try:
-            self.wifi_enabled = self.wifi.is_wifi_enabled()
-        except Exception as exc:
-            self.status = f"Wi-Fi status unavailable: {exc}"
-
+        self.status = "Checking Wi-Fi status..."
+        self._start_worker("radio", self.wifi.is_wifi_enabled)
         self._update_controls()
 
     def _update_controls(self):
@@ -175,30 +173,25 @@ class WifiPage(BasePage):
             self.status = f'Network "{ssid}" not found. Say "scan for networks".'
             return
 
+        self._select_network(network, connect_if_saved=True)
+
+    def _select_network(self, network, connect_if_saved=False):
+        if self._operation:
+            return
         self.selected_network = network
         self.keyboard.close()
+        self.awaiting_password = False
+        self._saved_connections = None
         protected = bool(
             network.security
             and network.security.strip() not in ("--", "")
         )
-        if not protected:
-            self.connect(password="")
-            return
-
-        try:
-            saved = self.wifi.get_saved_connections()
-        except Exception as exc:
-            self.status = f"Could not check saved Wi-Fi profiles: {exc}"
-            return
-
-        if network.ssid in saved:
-            self.connect(password="")
-        else:
-            self.awaiting_password = True
-            self.status = (
-                f"Say the password for {network.ssid}. "
-                "It will not be displayed. Say cancel to stop."
-            )
+        self.status = f"Checking saved Wi-Fi profiles for {network.ssid}..."
+        self._start_worker(
+            "profiles",
+            self.wifi.get_saved_connections,
+            context=(network, protected, connect_if_saved),
+        )
         self._update_controls()
 
     def handle_touch(self, event):
@@ -223,40 +216,14 @@ class WifiPage(BasePage):
     def toggle_wifi(self):
         if self._operation:
             return
-        try:
-            enabled = self.wifi.is_wifi_enabled()
-        except Exception as exc:
-            self.status = f"Could not change Wi-Fi state: {exc}"
-            return
         self.status = "Changing Wi-Fi state..."
 
         def change_wifi_state():
-            self.wifi.set_wifi_enabled(not enabled)
-            return not enabled
+            currently_enabled = self.wifi.is_wifi_enabled()
+            self.wifi.set_wifi_enabled(not currently_enabled)
+            return not currently_enabled
 
         self._start_worker("toggle", change_wifi_state)
-
-    def _select_network(self, network):
-        self.selected_network = network
-        self.keyboard.close()
-        protected = bool(
-            network.security
-            and network.security.strip() not in ("--", "")
-        )
-        try:
-            saved = self.wifi.get_saved_connections()
-            if protected and network.ssid not in saved:
-                self.keyboard.open()
-                self.status = "Enter the Wi-Fi password"
-            else:
-                self.status = f"Selected {network.ssid}"
-        except Exception as exc:
-            if protected:
-                self.keyboard.open()
-                self.status = f"Enter password; saved profiles unavailable: {exc}"
-            else:
-                self.status = f"Selected {network.ssid}"
-        self._update_controls()
 
     def connect(self, password=None):
         if self._operation:
@@ -276,8 +243,9 @@ class WifiPage(BasePage):
                 network.ssid,
                 password=password,
                 security=network.security,
+                saved_connections=self._saved_connections,
             ),
-            context=(network, supplied_password),
+            context=(network, supplied_password, self.awaiting_password),
         )
 
     def _start_worker(self, operation, function, context=None):
@@ -303,7 +271,13 @@ class WifiPage(BasePage):
 
             self._operation = None
             self._worker = None
-            if operation == "scan":
+            if operation == "radio":
+                if error:
+                    self.status = f"Wi-Fi status unavailable: {error}"
+                else:
+                    self.wifi_enabled = result
+                    self.status = "Scan for nearby networks to get started"
+            elif operation == "scan":
                 if error:
                     self.status = f"Wi-Fi scan failed: {error}"
                 else:
@@ -323,21 +297,53 @@ class WifiPage(BasePage):
                     )
                     if not result:
                         self.networks = []
+            elif operation == "profiles":
+                network, protected, connect_if_saved = context
+                self._saved_connections = result if not error else None
+                if error:
+                    self.status = (
+                        f"Could not check saved profiles: {error}"
+                    )
+                    if protected:
+                        self.keyboard.open()
+                        self.awaiting_password = connect_if_saved
+                        self.status = (
+                            f"Enter the password for {network.ssid}; "
+                            "saved profiles could not be checked."
+                        )
+                elif network.ssid in result:
+                    self.status = f"Selected {network.ssid}"
+                    if connect_if_saved:
+                        self.awaiting_password = True
+                        self.connect(password="")
+                elif protected:
+                    self.keyboard.open()
+                    self.awaiting_password = connect_if_saved
+                    self.status = (
+                        f"Say the password for {network.ssid}. "
+                        "It will not be displayed. Say cancel to stop."
+                        if connect_if_saved
+                        else "Enter the Wi-Fi password"
+                    )
+                elif connect_if_saved:
+                    self.connect(password="")
+                else:
+                    self.status = f"Selected {network.ssid}"
             elif operation == "connect":
-                network, supplied_password = context
+                network, supplied_password, voice_password_entry = context
                 if error:
                     self.status = f"Could not connect to {network.ssid}: {error}"
                     if (
                         network.security
                         and network.security.strip() not in ("--", "")
-                        and not supplied_password
                     ):
                         self.keyboard.open()
-                        self.awaiting_password = True
-                        self.status = (
-                            f"Could not connect to {network.ssid}. "
-                            "Enter or say the Wi-Fi password, then retry."
-                        )
+                        self.awaiting_password = voice_password_entry
+                        if not supplied_password:
+                            self.status = (
+                                f"Could not connect to {network.ssid}. "
+                                "Enter or say the Wi-Fi password, then retry."
+                            )
                 else:
                     self.keyboard.close()
                     self.awaiting_password = False
